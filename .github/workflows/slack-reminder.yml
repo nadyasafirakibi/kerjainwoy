@@ -1,8 +1,12 @@
 name: Slack Reminder
 
 on:
+  # Pemicu utama: dipanggil scheduler luar tepat 09:00 WIB (lihat panduan)
+  repository_dispatch:
+    types: [slack-reminder]
+  # Cadangan: jadwal GitHub (bisa telat berjam-jam saat GitHub sibuk)
   schedule:
-    - cron: "0 2 * * *"   # 09:00 WIB setiap hari
+    - cron: "0 2 * * *"   # 02:00 UTC = 09:00 WIB
   workflow_dispatch:
     inputs:
       date:
@@ -13,17 +17,36 @@ on:
         type: boolean
         default: true
 
+# Cegah dua run berjalan bersamaan (mis. pemicu luar + jadwal cadangan)
+concurrency:
+  group: slack-reminder
+  cancel-in-progress: false
+
 jobs:
   remind:
     runs-on: ubuntu-latest
     steps:
+      - name: Cek jam (jangan kirim sebelum 09:00 WIB)
+        id: guard
+        run: |
+          HOUR=$(TZ=Asia/Jakarta date +%-H)
+          if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$HOUR" -lt 9 ]; then
+            echo "Run terjadwal telat sampai lewat tengah malam (jam $HOUR WIB), dilewati."
+            echo "skip=true" >> "$GITHUB_OUTPUT"
+          fi
+
       - uses: actions/checkout@v5
+        if: steps.guard.outputs.skip != 'true'
       - uses: actions/setup-python@v6
+        if: steps.guard.outputs.skip != 'true'
         with:
           python-version: "3.12"
           cache: pip
       - run: pip install -r requirements.txt
+        if: steps.guard.outputs.skip != 'true'
+
       - name: Kirim reminder
+        if: steps.guard.outputs.skip != 'true'
         env:
           SLACK_BOT_TOKEN: ${{ secrets.SLACK_BOT_TOKEN }}
           SLACK_CHANNEL: ${{ vars.SLACK_CHANNEL || secrets.SLACK_CHANNEL }}
