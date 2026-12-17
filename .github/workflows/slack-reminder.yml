@@ -1,12 +1,19 @@
 name: Slack Reminder
 
 on:
-  # Pemicu utama: dipanggil scheduler luar tepat 09:00 WIB (lihat panduan)
+  # Opsional: pemicu dari scheduler luar (mis. cron-job.org) jam 09:00 WIB
   repository_dispatch:
     types: [slack-reminder]
-  # Cadangan: jadwal GitHub (bisa telat berjam-jam saat GitHub sibuk)
+  # Jadwal GitHub: beberapa percobaan di jam 9 (menit tidak bulat agar tidak antre).
+  # Run pertama yang masuk jam kirim mengirim reminder; run berikutnya otomatis
+  # dilewati karena reminder hari itu sudah terkirim.
   schedule:
-    - cron: "0 2 * * *"   # 02:00 UTC = 09:00 WIB
+    - cron: "47 1 * * *"  # 08:47 WIB
+    - cron: "4 2 * * *"   # 09:04 WIB
+    - cron: "19 2 * * *"  # 09:19 WIB
+    - cron: "33 2 * * *"  # 09:33 WIB
+    - cron: "48 2 * * *"  # 09:48 WIB
+  # Manual untuk testing (tidak dibatasi jam)
   workflow_dispatch:
     inputs:
       date:
@@ -17,7 +24,6 @@ on:
         type: boolean
         default: true
 
-# Cegah dua run berjalan bersamaan (mis. pemicu luar + jadwal cadangan)
 concurrency:
   group: slack-reminder
   cancel-in-progress: false
@@ -26,13 +32,23 @@ jobs:
   remind:
     runs-on: ubuntu-latest
     steps:
-      - name: Cek jam (jangan kirim sebelum 09:00 WIB)
+      # Reminder HANYA dikirim di jam kirim (default 08:45–10:00 WIB).
+      # Ubah lewat Variables: JAM_MULAI dan JAM_SELESAI (format HH:MM).
+      - name: Cek jam kirim
         id: guard
+        env:
+          JAM_MULAI: ${{ vars.JAM_MULAI || '08:45' }}
+          JAM_SELESAI: ${{ vars.JAM_SELESAI || '10:00' }}
         run: |
-          HOUR=$(TZ=Asia/Jakarta date +%-H)
-          if [ "$GITHUB_EVENT_NAME" = "schedule" ] && [ "$HOUR" -lt 9 ]; then
-            echo "Run terjadwal telat sampai lewat tengah malam (jam $HOUR WIB), dilewati."
+          if [ "$GITHUB_EVENT_NAME" = "workflow_dispatch" ]; then
+            echo "Run manual, tidak dibatasi jam."; exit 0
+          fi
+          NOW=$(TZ=Asia/Jakarta date +%H:%M)
+          if [[ "$NOW" < "$JAM_MULAI" || ! "$NOW" < "$JAM_SELESAI" ]]; then
+            echo "Sekarang $NOW WIB, di luar jam kirim $JAM_MULAI–$JAM_SELESAI. Reminder dilewati."
             echo "skip=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "Sekarang $NOW WIB, dalam jam kirim."
           fi
 
       - uses: actions/checkout@v5
